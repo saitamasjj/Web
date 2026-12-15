@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Copiar Código - Real-ESRGAN Colab</title>
+  <title>Real-ESRGAN Colab - Copiar Código</title>
   <style>
     * {
       box-sizing: border-box;
@@ -63,15 +63,15 @@
 <body>
 
   <button class="btn-copiar" id="btn-1">
-    Copiar Paso 1: Setup Colab
+    1. Copiar Setup (Celda 1)
   </button>
 
   <button class="btn-copiar" id="btn-2">
-    Copiar Paso 2: Subir Video
+    2. Copiar Subir Video (Celda 2)
   </button>
 
   <button class="btn-copiar" id="btn-3">
-    Copiar Paso 3: Inferencia Video
+    3. Copiar Procesar Video (Celda 3)
   </button>
 
   <script>
@@ -94,7 +94,7 @@ subprocess.run(["rm", "-rf", "/content/BasicSR", "/content/Real-ESRGAN"], check=
 subprocess.run(["git", "clone", "-q", "https://github.com/XPixelGroup/BasicSR.git"], check=True)
 subprocess.run(["git", "clone", "-q", "https://github.com/xinntao/Real-ESRGAN.git"], check=True)
 
-# 2. Crear version.py en BasicSR (no existe en el repo de Git)
+# 2. Crear version.py en BasicSR
 pathlib.Path("/content/BasicSR/basicsr/version.py").write_text(
     "__version__ = '1.4.2'\\n__gitsha__ = 'unknown'\\nversion_info = (1, 4, 2)\\n",
     encoding="utf-8",
@@ -119,11 +119,22 @@ if deg_file.exists():
         encoding="utf-8",
     )
 
-# 5. Dependencias ligeras (sin tocar torch/torchvision de Colab)
+# 5. Dependencias ligeras
 subprocess.run(
     [sys.executable, "-m", "pip", "install", "-q", "opencv-python", "Pillow", "tqdm", "ffmpeg-python", "numpy<2.5"],
     check=False,
 )
+
+# 6. Descargar pesos del modelo por adelantado
+weights_dir = pathlib.Path("/content/Real-ESRGAN/weights")
+weights_dir.mkdir(parents=True, exist_ok=True)
+for fname in ["realesr-general-wdn-x4v3.pth", "realesr-general-x4v3.pth"]:
+    dest = weights_dir / fname
+    if not dest.exists():
+        subprocess.run(
+            ["wget", "-q", "-O", str(dest), f"https://github.com/xinntao/Real-ESRGAN/releases/download/v0.2.5.0/{fname}"],
+            check=False,
+        )
 
 for d in ["/content/BasicSR", "/content/Real-ESRGAN"]:
     if d not in sys.path:
@@ -132,21 +143,29 @@ for d in ["/content/BasicSR", "/content/Real-ESRGAN"]:
 import basicsr
 import realesrgan
 
-mount_drive = False
-print("Funcionó:", torch.__version__, "| basicsr:", basicsr.__version__)`,
+print("Listo:", torch.__version__, "| basicsr:", basicsr.__version__)`,
 
-      "btn-2": `from google.colab import files
+      "btn-2": `import os
+import shutil
+from google.colab import files
+
 uploaded = files.upload()
-video_path = list(uploaded.keys())[0]
-print("Video subido:", video_path)`,
+nombre_archivo = list(uploaded.keys())[0]
+video_path = os.path.join("/content", nombre_archivo)
 
-      "btn-3": `!python inference_realesrgan_video.py \\
-  -i "{ruta_video}" \\
+if os.path.abspath(nombre_archivo) != video_path and os.path.exists(nombre_archivo):
+    shutil.move(nombre_archivo, video_path)
+
+print("Video listo en:", video_path)`,
+
+      "btn-3": `%cd /content/Real-ESRGAN
+!PYTHONPATH=/content/BasicSR:/content/Real-ESRGAN python inference_realesrgan_video.py \\
+  -i "{video_path}" \\
   -n realesr-general-x4v3 \\
   -s 4 \\
   -dn 1 \\
   --tile 1024 \\
-  --num_process_per_gpu 2 \\
+  --num_process_per_gpu 1 \\
   --suffix x4`
     };
 
