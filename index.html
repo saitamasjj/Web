@@ -74,6 +74,10 @@
     3. Copiar Procesar Video (Celda 3)
   </button>
 
+  <button class="btn-copiar" id="btn-4">
+    4. Copiar Descargar Video (Celda 4)
+  </button>
+
   <script>
     const textos = {
       "btn-1": `import os
@@ -166,7 +170,21 @@ print("Video listo en:", video_path)`,
   -dn 1 \\
   --tile 1024 \\
   --num_process_per_gpu 1 \\
-  --suffix x4`
+  --suffix x4`,
+
+      "btn-4": `import glob
+import os
+from google.colab import files
+
+candidatos = glob.glob("/content/Real-ESRGAN/results/**/*.*", recursive=True)
+videos = [f for f in candidatos if os.path.isfile(f) and f.lower().endswith((".mp4", ".mov", ".avi", ".mkv", ".webm"))]
+
+if not videos:
+    raise FileNotFoundError("No se encontró ningún video procesado en /content/Real-ESRGAN/results.")
+
+video_salida = max(videos, key=os.path.getmtime)
+print("Descargando:", video_salida)
+files.download(video_salida)`
     };
 
     const botones = document.querySelectorAll('.btn-copiar');
