@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Real-ESRGAN TensorRT x4 Only (Ruido 1)</title>
+  <title>RealESRGAN_x4plus TensorRT x4</title>
   <style>
     * {
       box-sizing: border-box;
@@ -58,7 +58,7 @@
 <body>
 
   <button class="btn-copiar" id="btn-1">
-    1. Copiar Setup + TensorRT
+    1. Copiar Setup + x4plus TRT
   </button>
 
   <button class="btn-copiar" id="btn-2">
@@ -66,11 +66,11 @@
   </button>
 
   <button class="btn-copiar" id="btn-3">
-    3. Copiar Render x4 TensorRT
+    3. Copiar Render x4plus + CapCut
   </button>
 
   <button class="btn-copiar" id="btn-4">
-    4. Copiar Descargar Video
+    4. Copiar Guardar Drive / Bajar
   </button>
 
   <script>
@@ -124,11 +124,11 @@ subprocess.run(
 
 weights_dir = pathlib.Path("/content/Real-ESRGAN/weights")
 weights_dir.mkdir(parents=True, exist_ok=True)
-wdn_path = weights_dir / "realesr-general-wdn-x4v3.pth"
-if not wdn_path.exists():
+x4plus_path = weights_dir / "RealESRGAN_x4plus.pth"
+if not x4plus_path.exists():
     subprocess.run(
-        ["wget", "-q", "-O", str(wdn_path),
-         "https://github.com/xinntao/Real-ESRGAN/releases/download/v0.2.5.0/realesr-general-wdn-x4v3.pth"],
+        ["wget", "-q", "-O", str(x4plus_path),
+         "https://github.com/xinntao/Real-ESRGAN/releases/download/v0.1.0/RealESRGAN_x4plus.pth"],
         check=True,
     )
 
@@ -136,16 +136,16 @@ for d in ["/content/BasicSR", "/content/Real-ESRGAN"]:
     if d not in sys.path:
         sys.path.insert(0, d)
 
-from basicsr.archs.srvgg_arch import SRVGGNetCompact
+from basicsr.archs.rrdbnet_arch import RRDBNet
 
-model = SRVGGNetCompact(num_in_ch=3, num_out_ch=3, num_feat=64, num_conv=32, upscale=4, act_type="prelu")
-sd = torch.load(wdn_path, map_location="cpu")
+model = RRDBNet(num_in_ch=3, num_out_ch=3, num_feat=64, num_block=23, num_grow_ch=32, scale=4)
+sd = torch.load(x4plus_path, map_location="cpu")
 model.load_state_dict(sd.get("params_ema", sd.get("params", sd)), strict=True)
 model.eval().cuda().half()
 
-onnx_path = "/content/realesr_wdn_x4_fp16.onnx"
-engine_path = "/content/realesr_wdn_x4_fp16.engine"
-cache_path = "/content/trt_timing.cache"
+onnx_path = "/content/realesrgan_x4plus_fp16.onnx"
+engine_path = "/content/realesrgan_x4plus_fp16.engine"
+cache_path = "/content/trt_x4plus_timing.cache"
 
 t0 = time.time()
 if not os.path.exists(onnx_path):
@@ -204,7 +204,7 @@ if hasattr(config, "get_timing_cache"):
         with open(cache_path, "wb") as f:
             f.write(tc.serialize())
 
-print(f"TensorRT listo en {time.time() - t0:.1f}s -> {engine_path}")`,
+print(f"TensorRT x4plus listo en {time.time() - t0:.1f}s -> {engine_path}")`,
 
       "btn-2": `import os
 import shutil
@@ -224,16 +224,32 @@ import time
 import subprocess
 import cv2
 import torch
+import torch.nn.functional as F
 import tensorrt as trt
 from tqdm import tqdm
 
 torch.backends.cudnn.benchmark = True
+
+if "video_path" not in globals() or not video_path or not os.path.exists(video_path):
+    candidatos_in = [
+        os.path.join("/content", f)
+        for f in os.listdir("/content")
+        if os.path.isfile(os.path.join("/content", f))
+        and f.lower().endswith((".mp4", ".mov", ".avi", ".mkv", ".webm"))
+        and not f.lower().endswith(("_x4plus_trt.mp4", "_x4plus_capcut_a.mp4", "_x4plus_capcut_b.mp4"))
+    ]
+    assert candidatos_in, "No se encontró el video en /content. Vuelve a ejecutar la Celda 2."
+    video_path = max(candidatos_in, key=os.path.getmtime)
+    print("Usando video encontrado:", video_path)
+
 os.makedirs("/content/Real-ESRGAN/results", exist_ok=True)
 base_name = os.path.splitext(os.path.basename(video_path))[0]
-out_mp4 = f"/content/Real-ESRGAN/results/{base_name}_x4_trt.mp4"
+out_mp4 = f"/content/Real-ESRGAN/results/{base_name}_x4plus_trt.mp4"
+out_a = f"/content/Real-ESRGAN/results/{base_name}_x4plus_capcut_a.mp4"
+out_b = f"/content/Real-ESRGAN/results/{base_name}_x4plus_capcut_b.mp4"
 
-engine_path = "/content/realesr_wdn_x4_fp16.engine"
-assert os.path.exists(engine_path), "No existe el motor TensorRT. Ejecuta primero la Celda 1."
+engine_path = "/content/realesrgan_x4plus_fp16.engine"
+assert os.path.exists(engine_path), "No existe el motor TensorRT x4plus. Ejecuta primero la Celda 1."
 
 logger = trt.Logger(trt.Logger.ERROR)
 runtime = trt.Runtime(logger)
@@ -242,23 +258,46 @@ with open(engine_path, "rb") as f:
 assert engine is not None, "No se pudo deserializar el motor TensorRT."
 ctx = engine.create_execution_context()
 
+use_v3 = hasattr(ctx, "set_tensor_address") and hasattr(ctx, "execute_async_v3")
+if not use_v3:
+    in_idx = engine.get_binding_index("input")
+    out_idx = engine.get_binding_index("output")
+    num_bindings = engine.num_bindings
+
 def infer_fp16_trt(x_fp16):
     b, c, ih, iw = x_fp16.shape
+    ih = max(ih, 512)
+    iw = max(iw, 512)
+    pad_h = ih - x_fp16.shape[2]
+    pad_w = iw - x_fp16.shape[3]
+    if pad_h > 0 or pad_w > 0:
+        x_fp16 = F.pad(x_fp16, (0, pad_w, 0, pad_h), mode="replicate")
+
+    x_fp16 = x_fp16.contiguous()
     ctx.set_input_shape("input", (b, c, ih, iw))
     out = torch.empty((b, c, ih * 4, iw * 4), dtype=torch.float16, device="cuda")
-    if hasattr(ctx, "set_tensor_address"):
+
+    stream = torch.cuda.current_stream().cuda_stream
+    if use_v3:
         ctx.set_tensor_address("input", int(x_fp16.data_ptr()))
         ctx.set_tensor_address("output", int(out.data_ptr()))
-        ctx.execute_async_v3(torch.cuda.current_stream().cuda_stream)
+        ok_exec = ctx.execute_async_v3(stream)
     else:
-        ctx.execute_async_v2([x_fp16.data_ptr(), out.data_ptr()],
-                             torch.cuda.current_stream().cuda_stream)
+        bindings = [0] * num_bindings
+        bindings[in_idx] = int(x_fp16.data_ptr())
+        bindings[out_idx] = int(out.data_ptr())
+        ok_exec = ctx.execute_async_v2(bindings, stream)
+
+    assert ok_exec, "execute_async devolvió False en TensorRT"
     torch.cuda.current_stream().synchronize()
+
+    if pad_h > 0 or pad_w > 0:
+        out = out[:, :, : (ih - pad_h) * 4, : (iw - pad_w) * 4]
     return out
 
 def infer_tiled(x_fp16, tile=1024, pad=32):
     b, c, hh, ww = x_fp16.shape
-    if hh <= tile and ww <= tile:
+    if hh <= tile and ww <= tile and hh >= 512 and ww >= 512:
         return infer_fp16_trt(x_fp16)
     out = torch.zeros((b, c, hh * 4, ww * 4), dtype=torch.float16, device="cuda")
     weight = torch.zeros((1, 1, hh * 4, ww * 4), dtype=torch.float16, device="cuda")
@@ -289,7 +328,7 @@ cmd = [
     "-pix_fmt", "bgr24", "-s", f"{out_w}x{out_h}", "-r", str(fps),
     "-i", "-",
     "-an",
-    "-c:v", "libx264", "-preset", "ultrafast", "-crf", "18",
+    "-c:v", "libx264", "-preset", "ultrafast", "-crf", "17",
     out_mp4,
 ]
 proc = subprocess.Popen(cmd, stdin=subprocess.PIPE)
@@ -327,23 +366,55 @@ except Exception as e:
 pbar.close()
 cap.release()
 dt = max(time.time() - t0, 0.01)
-print(f"Listo en TensorRT en {dt:.1f}s ({frames_ok / dt:.2f} FPS) -> {out_mp4}")`,
+print(f"Listo en TensorRT x4plus en {dt:.1f}s ({frames_ok / dt:.2f} FPS) -> {out_mp4}")
+
+subprocess.run([
+    "ffmpeg", "-y", "-loglevel", "error",
+    "-i", out_mp4,
+    "-vf", "unsharp=5:5:0.8:5:5:0.0",
+    "-c:v", "libx264", "-pix_fmt", "yuv420p", "-preset", "fast", "-crf", "17",
+    "-movflags", "+faststart",
+    out_a,
+], check=True)
+print("Listo CapCut A (x4 completo + unsharp + yuv420p):", out_a)
+
+subprocess.run([
+    "ffmpeg", "-y", "-loglevel", "error",
+    "-i", out_mp4,
+    "-vf", "unsharp=5:5:0.8:5:5:0.0,scale='if(gt(iw,ih),min(3840,iw),-2)':'if(gt(ih,iw),min(3840,ih),-2)'",
+    "-c:v", "libx264", "-pix_fmt", "yuv420p", "-preset", "fast", "-crf", "17",
+    "-movflags", "+faststart",
+    out_b,
+], check=True)
+print("Listo CapCut B (tope 3840px + unsharp + yuv420p):", out_b)`,
 
       "btn-4": `import glob
 import os
-from google.colab import files
+import shutil
+from google.colab import drive, files
 
-candidatos = glob.glob("/content/Real-ESRGAN/results/*_x4_trt*.mp4")
-if not candidatos:
-    candidatos = [f for f in glob.glob("/content/Real-ESRGAN/results/**/*.*", recursive=True)
-                  if os.path.isfile(f) and f.lower().endswith((".mp4", ".mov", ".avi", ".mkv", ".webm"))]
+drive.mount("/content/drive")
+destino = "/content/drive/MyDrive/RealESRGAN_CapCut"
+os.makedirs(destino, exist_ok=True)
 
-if not candidatos:
-    raise FileNotFoundError("No se encontró el video procesado en /content/Real-ESRGAN/results.")
+candidatos_capcut = sorted(
+    glob.glob("/content/Real-ESRGAN/results/*_x4plus_capcut_*.mp4"),
+    key=os.path.getmtime,
+)
+if not candidatos_capcut:
+    candidatos_capcut = sorted(
+        glob.glob("/content/Real-ESRGAN/results/*_x4plus_trt*.mp4"),
+        key=os.path.getmtime,
+    )
 
-video_salida = max(candidatos, key=os.path.getmtime)
-print("Descargando:", video_salida)
-files.download(video_salida)`
+assert candidatos_capcut, "No se encontraron videos procesados en /content/Real-ESRGAN/results."
+
+for ruta in candidatos_capcut:
+    shutil.copy2(ruta, destino)
+    print("Copiado a Drive:", os.path.basename(ruta))
+
+print("Carpeta en Drive:", destino)
+files.download(candidatos_capcut[-1])`
     };
 
     const botones = document.querySelectorAll('.btn-copiar');
