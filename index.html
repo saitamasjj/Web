@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Real-ESRGAN Colab - Copiar Código</title>
+  <title>Real-ESRGAN TensorRT x4 (Ruido 1)</title>
   <style>
     * {
       box-sizing: border-box;
@@ -11,7 +11,6 @@
       padding: 0;
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
     }
-
     body {
       background-color: #000000;
       color: #ffffff;
@@ -23,7 +22,6 @@
       gap: 20px;
       padding: 20px;
     }
-
     .btn-copiar {
       background-color: #141414;
       color: #ffffff;
@@ -42,16 +40,13 @@
                   border-color 0.2s ease,
                   box-shadow 0.2s ease;
     }
-
     .btn-copiar:hover {
       background-color: #1f1f1f;
       border-color: #555555;
     }
-
     .btn-copiar:active {
       transform: scale(0.93);
     }
-
     .btn-copiar.copiado {
       background-color: #0d2b18;
       border-color: #22c55e;
@@ -63,19 +58,19 @@
 <body>
 
   <button class="btn-copiar" id="btn-1">
-    1. Copiar Setup (Celda 1)
+    1. Copiar Setup + Motor TensorRT
   </button>
 
   <button class="btn-copiar" id="btn-2">
-    2. Copiar Subir Video (Celda 2)
+    2. Copiar Subir Video
   </button>
 
   <button class="btn-copiar" id="btn-3">
-    3. Copiar Procesar Video (Celda 3)
+    3. Copiar Render TensorRT x4
   </button>
 
   <button class="btn-copiar" id="btn-4">
-    4. Copiar Descargar Video (Celda 4)
+    4. Copiar Descargar Video
   </button>
 
   <script>
@@ -84,35 +79,22 @@
 import sys
 import pathlib
 import subprocess
-import cv2
 import torch
-from PIL import Image
-from tqdm import tqdm
 
-assert torch.cuda.is_available(), "No se detectó GPU. Cambia el tipo de entorno de ejecución a GPU."
-
+assert torch.cuda.is_available(), "No se detectó GPU. Activa GPU en Entorno de ejecución."
 os.chdir("/content")
 subprocess.run(["rm", "-rf", "/content/BasicSR", "/content/Real-ESRGAN"], check=False)
 
-# 1. Clonar BasicSR y Real-ESRGAN
 subprocess.run(["git", "clone", "-q", "https://github.com/XPixelGroup/BasicSR.git"], check=True)
 subprocess.run(["git", "clone", "-q", "https://github.com/xinntao/Real-ESRGAN.git"], check=True)
 
-# 2. Crear version.py en BasicSR
 pathlib.Path("/content/BasicSR/basicsr/version.py").write_text(
-    "__version__ = '1.4.2'\\n__gitsha__ = 'unknown'\\nversion_info = (1, 4, 2)\\n",
-    encoding="utf-8",
+    "__version__ = '1.4.2'\\n__gitsha__ = 'unknown'\\nversion_info = (1, 4, 2)\\n", encoding="utf-8"
 )
-
-# 3. Crear version.py en Real-ESRGAN si no existe
 realesrgan_ver = pathlib.Path("/content/Real-ESRGAN/realesrgan/version.py")
 if not realesrgan_ver.exists():
-    realesrgan_ver.write_text(
-        "__version__ = '0.3.0'\\n__gitsha__ = 'unknown'\\nversion_info = (0, 3, 0)\\n",
-        encoding="utf-8",
-    )
+    realesrgan_ver.write_text("__version__ = '0.3.0'\\n__gitsha__ = 'unknown'\\nversion_info = (0, 3, 0)\\n", encoding="utf-8")
 
-# 4. Parchear functional_tensor eliminado en torchvision reciente
 deg_file = pathlib.Path("/content/BasicSR/basicsr/data/degradations.py")
 if deg_file.exists():
     deg_file.write_text(
@@ -123,31 +105,75 @@ if deg_file.exists():
         encoding="utf-8",
     )
 
-# 5. Dependencias ligeras
 subprocess.run(
-    [sys.executable, "-m", "pip", "install", "-q", "opencv-python", "Pillow", "tqdm", "ffmpeg-python", "numpy<2.5"],
+    [sys.executable, "-m", "pip", "install", "-q", "opencv-python", "Pillow", "tqdm", "onnx", "numpy<2.5"],
     check=False,
 )
 
-# 6. Descargar pesos del modelo por adelantado
 weights_dir = pathlib.Path("/content/Real-ESRGAN/weights")
 weights_dir.mkdir(parents=True, exist_ok=True)
-for fname in ["realesr-general-wdn-x4v3.pth", "realesr-general-x4v3.pth"]:
-    dest = weights_dir / fname
-    if not dest.exists():
-        subprocess.run(
-            ["wget", "-q", "-O", str(dest), f"https://github.com/xinntao/Real-ESRGAN/releases/download/v0.2.5.0/{fname}"],
-            check=False,
-        )
+wdn_path = weights_dir / "realesr-general-wdn-x4v3.pth"
+if not wdn_path.exists():
+    subprocess.run(
+        ["wget", "-q", "-O", str(wdn_path),
+         "https://github.com/xinntao/Real-ESRGAN/releases/download/v0.2.5.0/realesr-general-wdn-x4v3.pth"],
+        check=True,
+    )
 
 for d in ["/content/BasicSR", "/content/Real-ESRGAN"]:
     if d not in sys.path:
         sys.path.insert(0, d)
 
-import basicsr
-import realesrgan
+from basicsr.archs.srvgg_arch import SRVGGNetCompact
 
-print("Listo:", torch.__version__, "| basicsr:", basicsr.__version__)`,
+# Ruido = 1 -> pesos WDN
+model = SRVGGNetCompact(num_in_ch=3, num_out_ch=3, num_feat=64, num_conv=32, upscale=4, act_type="prelu")
+sd = torch.load(wdn_path, map_location="cpu")
+model.load_state_dict(sd.get("params_ema", sd.get("params", sd)), strict=True)
+model.eval().cuda().half()
+
+onnx_path = "/content/realesr_wdn_x4_fp16.onnx"
+engine_path = "/content/realesr_wdn_x4_fp16.engine"
+
+has_trt = False
+try:
+    # 1) Export ONNX dinámico FP16
+    dummy = torch.randn(1, 3, 256, 256, dtype=torch.float16, device="cuda")
+    torch.onnx.export(
+        model, dummy, onnx_path,
+        input_names=["input"], output_names=["output"],
+        dynamic_axes={"input": {2: "h", 3: "w"}, "output": {2: "h4", 3: "w4"}},
+        opset_version=17, do_constant_folding=True,
+    )
+
+    # 2) Construir engine TensorRT
+    import tensorrt as trt
+    logger = trt.Logger(trt.Logger.WARNING)
+    builder = trt.Builder(logger)
+    strong = hasattr(trt.NetworkDefinitionCreationFlag, "STRONGLY_TYPED")
+    flags = (1 << int(trt.NetworkDefinitionCreationFlag.STRONGLY_TYPED)) if strong else 0
+    network = builder.create_network(flags)
+    parser = trt.OnnxParser(network, logger)
+    with open(onnx_path, "rb") as f:
+        assert parser.parse(f.read()), "Error parseando ONNX en TensorRT"
+    config = builder.create_builder_config()
+    config.set_memory_pool_limit(trt.MemoryPoolType.WORKSPACE, 4 << 30)
+    try:
+        config.set_flag(trt.BuilderFlag.FP16)
+    except Exception:
+        pass
+    profile = builder.create_optimization_profile()
+    # Cubre desde 64x64 hasta 2160x2160 sin chocar en 720p/1080p
+    profile.set_shape("input", (1, 3, 64, 64), (1, 3, 1088, 1920), (1, 3, 2160, 2160))
+    config.add_optimization_profile(profile)
+    serialized = builder.build_serialized_network(network, config)
+    assert serialized is not None, "Fallo al compilar motor TensorRT"
+    with open(engine_path, "wb") as f:
+        f.write(serialized)
+    has_trt = True
+    print("TensorRT listo:", engine_path)
+except Exception as e:
+    print("TensorRT no disponible (", e, "). Se usará PyTorch CUDA FP16 en render.")`,
 
       "btn-2": `import os
 import shutil
@@ -162,27 +188,164 @@ if os.path.abspath(nombre_archivo) != video_path and os.path.exists(nombre_archi
 
 print("Video listo en:", video_path)`,
 
-      "btn-3": `%cd /content/Real-ESRGAN
-!PYTHONPATH=/content/BasicSR:/content/Real-ESRGAN python inference_realesrgan_video.py \\
-  -i "{video_path}" \\
-  -n realesr-general-x4v3 \\
-  -s 4 \\
-  -dn 1 \\
-  --tile 1024 \\
-  --num_process_per_gpu 1 \\
-  --suffix x4`,
+      "btn-3": `import os
+import subprocess
+import cv2
+import torch
+from tqdm import tqdm
+
+os.makedirs("/content/Real-ESRGAN/results", exist_ok=True)
+base_name = os.path.splitext(os.path.basename(video_path))[0]
+out_mp4 = f"/content/Real-ESRGAN/results/{base_name}_x4_trt.mp4"
+
+cap = cv2.VideoCapture(video_path)
+fps = float(cap.get(cv2.CAP_PROP_FPS) or 30.0)
+w = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
+h = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
+total = int(cap.get(cv2.CAP_PROP_FRAME_COUNT)) or 0
+out_w, out_h = w * 4, h * 4
+
+# --- Cargar engine TensorRT si existe ---
+engine_path = "/content/realesr_wdn_x4_fp16.engine"
+use_trt = False
+ctx = None
+if os.path.exists(engine_path):
+    try:
+        import tensorrt as trt
+        logger = trt.Logger(trt.Logger.ERROR)
+        runtime = trt.Runtime(logger)
+        with open(engine_path, "rb") as f:
+            engine = runtime.deserialize_cuda_engine(f.read())
+        ctx = engine.create_execution_context()
+        use_trt = True
+        print("Motor TensorRT cargado.")
+    except Exception as e:
+        print("No se pudo cargar TensorRT:", e)
+        ctx = None
+        use_trt = False
+
+# --- Backend TRT ---
+def infer_fp16_trt(x_fp16):
+    b, c, ih, iw = x_fp16.shape
+    ctx.set_input_shape("input", (b, c, ih, iw))
+    out = torch.empty((b, c, ih * 4, iw * 4), dtype=torch.float16, device="cuda")
+    if hasattr(ctx, "set_tensor_address"):
+        ctx.set_tensor_address("input", int(x_fp16.data_ptr()))
+        ctx.set_tensor_address("output", int(out.data_ptr()))
+        ctx.execute_async_v3(torch.cuda.current_stream().cuda_stream)
+    else:
+        ctx.execute_async_v2([x_fp16.data_ptr(), out.data_ptr()],
+                             torch.cuda.current_stream().cuda_stream)
+    torch.cuda.current_stream().synchronize()
+    return out
+
+# --- Backend PyTorch fallback (carga perezosa) ---
+_pt_model = None
+def infer_fp16_pt(x_fp16):
+    global _pt_model
+    if _pt_model is None:
+        from basicsr.archs.srvgg_arch import SRVGGNetCompact
+        m = SRVGGNetCompact(num_in_ch=3, num_out_ch=3, num_feat=64, num_conv=32,
+                            upscale=4, act_type="prelu")
+        sd = torch.load("/content/Real-ESRGAN/weights/realesr-general-wdn-x4v3.pth",
+                        map_location="cpu")
+        m.load_state_dict(sd.get("params_ema", sd.get("params", sd)), strict=True)
+        m.eval().cuda().half()
+        _pt_model = m
+    with torch.inference_mode():
+        return _pt_model(x_fp16)
+
+# --- Tiling con solape para evitar OOM ---
+def infer_tiled(x_fp16, infer_fn, tile=1024, pad=32):
+    b, c, hh, ww = x_fp16.shape
+    if hh <= tile and ww <= tile:
+        return infer_fn(x_fp16)
+    out = torch.zeros((b, c, hh * 4, ww * 4), dtype=torch.float16, device="cuda")
+    weight = torch.zeros((1, 1, hh * 4, ww * 4), dtype=torch.float16, device="cuda")
+    for y in range(0, hh, tile):
+        for x in range(0, ww, tile):
+            y0 = max(0, y - pad)
+            x0 = max(0, x - pad)
+            y1 = min(hh, y + tile + pad)
+            x1 = min(ww, x + tile + pad)
+            patch = x_fp16[:, :, y0:y1, x0:x1].contiguous()
+            pred = infer_fn(patch)
+            oy0, ox0 = y0 * 4, x0 * 4
+            oy1, ox1 = y1 * 4, x1 * 4
+            out[:, :, oy0:oy1, ox0:ox1] += pred
+            weight[:, :, oy0:oy1, ox0:ox1] += 1.0
+    return out / weight.clamp(min=1.0)
+
+# --- Pipe directo a ffmpeg (sin archivo intermedio, con audio) ---
+cmd = [
+    "ffmpeg", "-y", "-loglevel", "error",
+    "-f", "rawvideo", "-vcodec", "rawvideo",
+    "-pix_fmt", "bgr24", "-s", f"{out_w}x{out_h}", "-r", str(fps),
+    "-i", "-",
+    "-i", video_path,
+    "-map", "0:v:0", "-map", "1:a?",
+    "-c:v", "libx264", "-preset", "veryfast", "-crf", "18",
+    "-c:a", "copy",
+    out_mp4,
+]
+proc = subprocess.Popen(cmd, stdin=subprocess.PIPE)
+
+active_infer = infer_fp16_trt if use_trt else infer_fp16_pt
+trt_failed = False
+print("Backend activo:", "TensorRT" if use_trt else "PyTorch CUDA FP16")
+
+pbar = tqdm(total=total if total > 0 else None, unit="frame")
+try:
+    with torch.inference_mode():
+        while True:
+            ok, frame_bgr = cap.read()
+            if not ok:
+                break
+            rgb = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2RGB)
+            t = (torch.from_numpy(rgb).cuda(non_blocking=True)
+                 .permute(2, 0, 1).unsqueeze(0).to(torch.float16).div_(255.0))
+            try:
+                pred = infer_tiled(t, active_infer, tile=1024, pad=32)
+            except Exception as e:
+                if use_trt and not trt_failed:
+                    print("TRT falló:", e, "→ cambiando a PyTorch")
+                    trt_failed = True
+                    active_infer = infer_fp16_pt
+                    pred = infer_tiled(t, active_infer, tile=1024, pad=32)
+                else:
+                    raise
+            pred = (pred.clamp_(0.0, 1.0).mul_(255.0).squeeze(0)
+                    .permute(1, 2, 0).to(torch.uint8).cpu().numpy())
+            out_bgr = cv2.cvtColor(pred, cv2.COLOR_RGB2BGR)
+            proc.stdin.write(out_bgr.tobytes())
+            pbar.update(1)
+    proc.stdin.close()
+    proc.wait()
+except Exception as e:
+    print("Error durante render:", e)
+    try:
+        proc.stdin.close()
+    except Exception:
+        pass
+    proc.wait()
+
+pbar.close()
+cap.release()
+print("Video x4 listo (con audio):", out_mp4)`,
 
       "btn-4": `import glob
 import os
 from google.colab import files
 
-candidatos = glob.glob("/content/Real-ESRGAN/results/**/*.*", recursive=True)
-videos = [f for f in candidatos if os.path.isfile(f) and f.lower().endswith((".mp4", ".mov", ".avi", ".mkv", ".webm"))]
+candidatos = glob.glob("/content/Real-ESRGAN/results/*_x4_trt*.mp4")
+if not candidatos:
+    candidatos = [f for f in glob.glob("/content/Real-ESRGAN/results/**/*.*", recursive=True)
+                  if os.path.isfile(f) and f.lower().endswith((".mp4", ".mov", ".avi", ".mkv", ".webm"))]
 
-if not videos:
-    raise FileNotFoundError("No se encontró ningún video procesado en /content/Real-ESRGAN/results.")
+if not candidatos:
+    raise FileNotFoundError("No se encontró el video procesado en /content/Real-ESRGAN/results.")
 
-video_salida = max(videos, key=os.path.getmtime)
+video_salida = max(candidatos, key=os.path.getmtime)
 print("Descargando:", video_salida)
 files.download(video_salida)`
     };
@@ -216,4 +379,5 @@ files.download(video_salida)`
   </script>
 
 </body>
-</html>
+    </html>
+  
