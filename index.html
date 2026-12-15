@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Copiar al Portapapeles</title>
+  <title>Copiar Código - Real-ESRGAN Colab</title>
   <style>
     * {
       box-sizing: border-box;
@@ -34,11 +34,11 @@
       border-radius: 12px;
       cursor: pointer;
       width: 100%;
-      max-width: 320px;
+      max-width: 340px;
       position: relative;
       overflow: hidden;
-      transition: transform 0.12s cubic-bezier(0.2, 0, 0, 1), 
-                  background-color 0.2s ease, 
+      transition: transform 0.12s cubic-bezier(0.2, 0, 0, 1),
+                  background-color 0.2s ease,
                   border-color 0.2s ease,
                   box-shadow 0.2s ease;
     }
@@ -48,12 +48,10 @@
       border-color: #555555;
     }
 
-    /* Animación al presionar (click) */
     .btn-copiar:active {
       transform: scale(0.93);
     }
 
-    /* Estado visual cuando ya se copió */
     .btn-copiar.copiado {
       background-color: #0d2b18;
       border-color: #22c55e;
@@ -64,20 +62,94 @@
 </head>
 <body>
 
-  <!-- Cambia el atributo data-texto por el contenido real que quieras copiar -->
-  <button class="btn-copiar" data-texto="Contenido secreto 1">
-    Copiar Botón 1
+  <button class="btn-copiar" id="btn-1">
+    Copiar Paso 1: Setup Colab
   </button>
 
-  <button class="btn-copiar" data-texto="Contenido secreto 2">
-    Copiar Botón 2
+  <button class="btn-copiar" id="btn-2">
+    Copiar Paso 2: Subir Video
   </button>
 
-  <button class="btn-copiar" data-texto="Contenido secreto 3">
-    Copiar Botón 3
+  <button class="btn-copiar" id="btn-3">
+    Copiar Paso 3: Inferencia Video
   </button>
 
   <script>
+    const textos = {
+      "btn-1": `import os
+import sys
+import pathlib
+import subprocess
+import cv2
+import torch
+from PIL import Image
+from tqdm import tqdm
+
+assert torch.cuda.is_available(), "No se detectó GPU. Cambia el tipo de entorno de ejecución a GPU."
+
+os.chdir("/content")
+subprocess.run(["rm", "-rf", "/content/BasicSR", "/content/Real-ESRGAN"], check=False)
+
+# 1. Clonar BasicSR y Real-ESRGAN
+subprocess.run(["git", "clone", "-q", "https://github.com/XPixelGroup/BasicSR.git"], check=True)
+subprocess.run(["git", "clone", "-q", "https://github.com/xinntao/Real-ESRGAN.git"], check=True)
+
+# 2. Crear version.py en BasicSR (no existe en el repo de Git)
+pathlib.Path("/content/BasicSR/basicsr/version.py").write_text(
+    "__version__ = '1.4.2'\\n__gitsha__ = 'unknown'\\nversion_info = (1, 4, 2)\\n",
+    encoding="utf-8",
+)
+
+# 3. Crear version.py en Real-ESRGAN si no existe
+realesrgan_ver = pathlib.Path("/content/Real-ESRGAN/realesrgan/version.py")
+if not realesrgan_ver.exists():
+    realesrgan_ver.write_text(
+        "__version__ = '0.3.0'\\n__gitsha__ = 'unknown'\\nversion_info = (0, 3, 0)\\n",
+        encoding="utf-8",
+    )
+
+# 4. Parchear functional_tensor eliminado en torchvision reciente
+deg_file = pathlib.Path("/content/BasicSR/basicsr/data/degradations.py")
+if deg_file.exists():
+    deg_file.write_text(
+        deg_file.read_text(encoding="utf-8").replace(
+            "from torchvision.transforms.functional_tensor import rgb_to_grayscale",
+            "from torchvision.transforms.functional import rgb_to_grayscale",
+        ),
+        encoding="utf-8",
+    )
+
+# 5. Dependencias ligeras (sin tocar torch/torchvision de Colab)
+subprocess.run(
+    [sys.executable, "-m", "pip", "install", "-q", "opencv-python", "Pillow", "tqdm", "ffmpeg-python", "numpy<2.5"],
+    check=False,
+)
+
+for d in ["/content/BasicSR", "/content/Real-ESRGAN"]:
+    if d not in sys.path:
+        sys.path.insert(0, d)
+
+import basicsr
+import realesrgan
+
+mount_drive = False
+print("Funcionó:", torch.__version__, "| basicsr:", basicsr.__version__)`,
+
+      "btn-2": `from google.colab import files
+uploaded = files.upload()
+video_path = list(uploaded.keys())[0]
+print("Video subido:", video_path)`,
+
+      "btn-3": `!python inference_realesrgan_video.py \\
+  -i "{ruta_video}" \\
+  -n realesr-general-x4v3 \\
+  -s 4 \\
+  -dn 1 \\
+  --tile 1024 \\
+  --num_process_per_gpu 2 \\
+  --suffix x4`
+    };
+
     const botones = document.querySelectorAll('.btn-copiar');
 
     botones.forEach((boton) => {
@@ -85,16 +157,14 @@
       let timeoutId;
 
       boton.addEventListener('click', async () => {
-        const textoACopiar = boton.getAttribute('data-texto');
+        const textoACopiar = textos[boton.id];
 
         try {
           await navigator.clipboard.writeText(textoACopiar);
 
-          // Activa el estado visual de confirmación
           boton.classList.add('copiado');
           boton.textContent = '✓ ¡Copiado!';
 
-          // Reinicia el temporizador si el usuario da varios clics seguidos
           clearTimeout(timeoutId);
           timeoutId = setTimeout(() => {
             boton.classList.remove('copiado');
@@ -109,5 +179,4 @@
   </script>
 
 </body>
-  </html>
-  
+</html>
