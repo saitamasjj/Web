@@ -1,1 +1,113 @@
-lol
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Copiar al Portapapeles</title>
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }
+
+    body {
+      background-color: #000000;
+      color: #ffffff;
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      align-items: center;
+      gap: 20px;
+      padding: 20px;
+    }
+
+    .btn-copiar {
+      background-color: #141414;
+      color: #ffffff;
+      border: 1px solid #333333;
+      padding: 16px 32px;
+      font-size: 16px;
+      font-weight: 600;
+      border-radius: 12px;
+      cursor: pointer;
+      width: 100%;
+      max-width: 320px;
+      position: relative;
+      overflow: hidden;
+      transition: transform 0.12s cubic-bezier(0.2, 0, 0, 1), 
+                  background-color 0.2s ease, 
+                  border-color 0.2s ease,
+                  box-shadow 0.2s ease;
+    }
+
+    .btn-copiar:hover {
+      background-color: #1f1f1f;
+      border-color: #555555;
+    }
+
+    /* Animación al presionar (click) */
+    .btn-copiar:active {
+      transform: scale(0.93);
+    }
+
+    /* Estado visual cuando ya se copió */
+    .btn-copiar.copiado {
+      background-color: #0d2b18;
+      border-color: #22c55e;
+      color: #4ade80;
+      box-shadow: 0 0 18px rgba(34, 197, 94, 0.25);
+    }
+  </style>
+</head>
+<body>
+
+  <!-- Cambia el atributo data-texto por el contenido real que quieras copiar -->
+  <button class="btn-copiar" data-texto="Contenido secreto 1">
+    Copiar Botón 1
+  </button>
+
+  <button class="btn-copiar" data-texto="Contenido secreto 2">
+    Copiar Botón 2
+  </button>
+
+  <button class="btn-copiar" data-texto="Contenido secreto 3">
+    Copiar Botón 3
+  </button>
+
+  <script>
+    const botones = document.querySelectorAll('.btn-copiar');
+
+    botones.forEach((boton) => {
+      const textoOriginal = boton.textContent;
+      let timeoutId;
+
+      boton.addEventListener('click', async () => {
+        const textoACopiar = boton.getAttribute('data-texto');
+
+        try {
+          await navigator.clipboard.writeText(textoACopiar);
+
+          // Activa el estado visual de confirmación
+          boton.classList.add('copiado');
+          boton.textContent = '✓ ¡Copiado!';
+
+          // Reinicia el temporizador si el usuario da varios clics seguidos
+          clearTimeout(timeoutId);
+          timeoutId = setTimeout(() => {
+            boton.classList.remove('copiado');
+            boton.textContent = textoOriginal;
+          }, 1500);
+        } catch (err) {
+          console.error('Error al copiar:', err);
+          boton.textContent = 'Error al copiar';
+        }
+      });
+    });
+  </script>
+
+</body>
+  </html>
+  
