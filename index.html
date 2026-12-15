@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Real-ESRGAN TensorRT x4 Express (Ruido 1)</title>
+  <title>Real-ESRGAN TensorRT x4 Only (Ruido 1)</title>
   <style>
     * {
       box-sizing: border-box;
@@ -58,7 +58,7 @@
 <body>
 
   <button class="btn-copiar" id="btn-1">
-    1. Copiar Setup + TRT Express
+    1. Copiar Setup + TensorRT
   </button>
 
   <button class="btn-copiar" id="btn-2">
@@ -66,7 +66,7 @@
   </button>
 
   <button class="btn-copiar" id="btn-3">
-    3. Copiar Render x4 TRT Express
+    3. Copiar Render x4 TensorRT
   </button>
 
   <button class="btn-copiar" id="btn-4">
@@ -113,11 +113,12 @@ if deg_file.exists():
     )
 
 subprocess.run(
-    [sys.executable, "-m", "pip", "install", "-q", "--upgrade", "--no-deps", "tensorrt-cu12"],
-    check=False,
+    [sys.executable, "-m", "pip", "install", "-q", "--upgrade",
+     "tensorrt-cu12", "tensorrt-cu12-bindings", "tensorrt-cu12-libs"],
+    check=True,
 )
 subprocess.run(
-    [sys.executable, "-m", "pip", "install", "-q", "opencv-python", "tqdm", "onnx", "numpy<2.5"],
+    [sys.executable, "-m", "pip", "install", "-q", "opencv-python", "tqdm", "onnx", "onnxscript", "numpy<2.5"],
     check=False,
 )
 
@@ -146,68 +147,64 @@ onnx_path = "/content/realesr_wdn_x4_fp16.onnx"
 engine_path = "/content/realesr_wdn_x4_fp16.engine"
 cache_path = "/content/trt_timing.cache"
 
-try:
-    t0 = time.time()
-    if not os.path.exists(onnx_path):
-        dummy = torch.randn(1, 3, 1024, 1024, dtype=torch.float16, device="cuda")
-        try:
-            torch.onnx.export(
-                model, dummy, onnx_path,
-                input_names=["input"], output_names=["output"],
-                dynamic_axes={"input": {2: "h", 3: "w"}, "output": {2: "h4", 3: "w4"}},
-                opset_version=17, do_constant_folding=True, dynamo=False,
-            )
-        except TypeError:
-            torch.onnx.export(
-                model, dummy, onnx_path,
-                input_names=["input"], output_names=["output"],
-                dynamic_axes={"input": {2: "h", 3: "w"}, "output": {2: "h4", 3: "w4"}},
-                opset_version=17, do_constant_folding=True,
-            )
-
-    import tensorrt as trt
-    logger = trt.Logger(trt.Logger.ERROR)
-    builder = trt.Builder(logger)
-    strong = hasattr(trt.NetworkDefinitionCreationFlag, "STRONGLY_TYPED")
-    flags = (1 << int(trt.NetworkDefinitionCreationFlag.STRONGLY_TYPED)) if strong else 0
-    network = builder.create_network(flags)
-    parser = trt.OnnxParser(network, logger)
-    with open(onnx_path, "rb") as f:
-        assert parser.parse(f.read()), "Error parseando ONNX"
-
-    config = builder.create_builder_config()
-    config.set_memory_pool_limit(trt.MemoryPoolType.WORKSPACE, 4 << 30)
+t0 = time.time()
+if not os.path.exists(onnx_path):
+    dummy = torch.randn(1, 3, 1024, 1024, dtype=torch.float16, device="cuda")
     try:
-        config.set_flag(trt.BuilderFlag.FP16)
-    except Exception:
-        pass
-    # Nivel 0 = compilación más rápida posible
-    if hasattr(config, "builder_optimization_level"):
-        config.builder_optimization_level = 0
+        torch.onnx.export(
+            model, dummy, onnx_path,
+            input_names=["input"], output_names=["output"],
+            dynamic_axes={"input": {2: "h", 3: "w"}, "output": {2: "h4", 3: "w4"}},
+            opset_version=17, do_constant_folding=True, dynamo=False,
+        )
+    except TypeError:
+        torch.onnx.export(
+            model, dummy, onnx_path,
+            input_names=["input"], output_names=["output"],
+            dynamic_axes={"input": {2: "h", 3: "w"}, "output": {2: "h4", 3: "w4"}},
+            opset_version=17, do_constant_folding=True,
+        )
 
-    if hasattr(config, "create_timing_cache") and hasattr(config, "set_timing_cache"):
-        cache_bytes = open(cache_path, "rb").read() if os.path.exists(cache_path) else b""
-        tcache = config.create_timing_cache(cache_bytes)
-        config.set_timing_cache(tcache, False)
+import tensorrt as trt
+logger = trt.Logger(trt.Logger.ERROR)
+builder = trt.Builder(logger)
+strong = hasattr(trt.NetworkDefinitionCreationFlag, "STRONGLY_TYPED")
+flags = (1 << int(trt.NetworkDefinitionCreationFlag.STRONGLY_TYPED)) if strong else 0
+network = builder.create_network(flags)
+parser = trt.OnnxParser(network, logger)
+with open(onnx_path, "rb") as f:
+    assert parser.parse(f.read()), "Error parseando ONNX"
 
-    profile = builder.create_optimization_profile()
-    profile.set_shape("input", (1, 3, 512, 512), (1, 3, 1024, 1024), (1, 3, 1088, 1920))
-    config.add_optimization_profile(profile)
+config = builder.create_builder_config()
+config.set_memory_pool_limit(trt.MemoryPoolType.WORKSPACE, 4 << 30)
+try:
+    config.set_flag(trt.BuilderFlag.FP16)
+except Exception:
+    pass
+if hasattr(config, "builder_optimization_level"):
+    config.builder_optimization_level = 0
 
-    serialized = builder.build_serialized_network(network, config)
-    assert serialized is not None, "Fallo compilando motor TensorRT"
-    with open(engine_path, "wb") as f:
-        f.write(serialized)
+if hasattr(config, "create_timing_cache") and hasattr(config, "set_timing_cache"):
+    cache_bytes = open(cache_path, "rb").read() if os.path.exists(cache_path) else b""
+    tcache = config.create_timing_cache(cache_bytes)
+    config.set_timing_cache(tcache, False)
 
-    if hasattr(config, "get_timing_cache"):
-        tc = config.get_timing_cache()
-        if tc is not None:
-            with open(cache_path, "wb") as f:
-                f.write(tc.serialize())
+profile = builder.create_optimization_profile()
+profile.set_shape("input", (1, 3, 512, 512), (1, 3, 1024, 1024), (1, 3, 1088, 1920))
+config.add_optimization_profile(profile)
 
-    print(f"TensorRT Express listo en {time.time() - t0:.1f}s -> {engine_path}")
-except Exception as e:
-    print("TensorRT no disponible (", e, "). Se usará PyTorch CUDA FP16 en render.")`,
+serialized = builder.build_serialized_network(network, config)
+assert serialized is not None, "Fallo compilando motor TensorRT"
+with open(engine_path, "wb") as f:
+    f.write(serialized)
+
+if hasattr(config, "get_timing_cache"):
+    tc = config.get_timing_cache()
+    if tc is not None:
+        with open(cache_path, "wb") as f:
+            f.write(tc.serialize())
+
+print(f"TensorRT listo en {time.time() - t0:.1f}s -> {engine_path}")`,
 
       "btn-2": `import os
 import shutil
@@ -227,6 +224,7 @@ import time
 import subprocess
 import cv2
 import torch
+import tensorrt as trt
 from tqdm import tqdm
 
 torch.backends.cudnn.benchmark = True
@@ -234,28 +232,15 @@ os.makedirs("/content/Real-ESRGAN/results", exist_ok=True)
 base_name = os.path.splitext(os.path.basename(video_path))[0]
 out_mp4 = f"/content/Real-ESRGAN/results/{base_name}_x4_trt.mp4"
 
-cap = cv2.VideoCapture(video_path)
-fps = float(cap.get(cv2.CAP_PROP_FPS) or 30.0)
-w = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
-h = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
-total = int(cap.get(cv2.CAP_PROP_FRAME_COUNT)) or 0
-out_w, out_h = w * 4, h * 4
-
 engine_path = "/content/realesr_wdn_x4_fp16.engine"
-use_trt = False
-ctx = None
-if os.path.exists(engine_path):
-    try:
-        import tensorrt as trt
-        logger = trt.Logger(trt.Logger.ERROR)
-        runtime = trt.Runtime(logger)
-        with open(engine_path, "rb") as f:
-            engine = runtime.deserialize_cuda_engine(f.read())
-        ctx = engine.create_execution_context()
-        use_trt = True
-        print("Motor TensorRT cargado.")
-    except Exception as e:
-        print("Fallback a PyTorch FP16:", e)
+assert os.path.exists(engine_path), "No existe el motor TensorRT. Ejecuta primero la Celda 1."
+
+logger = trt.Logger(trt.Logger.ERROR)
+runtime = trt.Runtime(logger)
+with open(engine_path, "rb") as f:
+    engine = runtime.deserialize_cuda_engine(f.read())
+assert engine is not None, "No se pudo deserializar el motor TensorRT."
+ctx = engine.create_execution_context()
 
 def infer_fp16_trt(x_fp16):
     b, c, ih, iw = x_fp16.shape
@@ -271,25 +256,10 @@ def infer_fp16_trt(x_fp16):
     torch.cuda.current_stream().synchronize()
     return out
 
-_pt_model = None
-def infer_fp16_pt(x_fp16):
-    global _pt_model
-    if _pt_model is None:
-        from basicsr.archs.srvgg_arch import SRVGGNetCompact
-        m = SRVGGNetCompact(num_in_ch=3, num_out_ch=3, num_feat=64, num_conv=32,
-                            upscale=4, act_type="prelu")
-        sd = torch.load("/content/Real-ESRGAN/weights/realesr-general-wdn-x4v3.pth",
-                        map_location="cpu")
-        m.load_state_dict(sd.get("params_ema", sd.get("params", sd)), strict=True)
-        m.eval().cuda().half()
-        _pt_model = m
-    with torch.inference_mode():
-        return _pt_model(x_fp16)
-
-def infer_tiled(x_fp16, infer_fn, tile=1024, pad=32):
+def infer_tiled(x_fp16, tile=1024, pad=32):
     b, c, hh, ww = x_fp16.shape
     if hh <= tile and ww <= tile:
-        return infer_fn(x_fp16)
+        return infer_fp16_trt(x_fp16)
     out = torch.zeros((b, c, hh * 4, ww * 4), dtype=torch.float16, device="cuda")
     weight = torch.zeros((1, 1, hh * 4, ww * 4), dtype=torch.float16, device="cuda")
     for y in range(0, hh, tile):
@@ -299,12 +269,19 @@ def infer_tiled(x_fp16, infer_fn, tile=1024, pad=32):
             y1 = min(hh, y + tile + pad)
             x1 = min(ww, x + tile + pad)
             patch = x_fp16[:, :, y0:y1, x0:x1].contiguous()
-            pred = infer_fn(patch)
+            pred = infer_fp16_trt(patch)
             oy0, ox0 = y0 * 4, x0 * 4
             oy1, ox1 = y1 * 4, x1 * 4
             out[:, :, oy0:oy1, ox0:ox1] += pred
             weight[:, :, oy0:oy1, ox0:ox1] += 1.0
     return out / weight.clamp(min=1.0)
+
+cap = cv2.VideoCapture(video_path)
+fps = float(cap.get(cv2.CAP_PROP_FPS) or 30.0)
+w = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
+h = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
+total = int(cap.get(cv2.CAP_PROP_FRAME_COUNT)) or 0
+out_w, out_h = w * 4, h * 4
 
 cmd = [
     "ffmpeg", "-y", "-loglevel", "error",
@@ -316,10 +293,6 @@ cmd = [
     out_mp4,
 ]
 proc = subprocess.Popen(cmd, stdin=subprocess.PIPE)
-
-active_infer = infer_fp16_trt if use_trt else infer_fp16_pt
-trt_failed = False
-print("Backend:", "TensorRT Express FP16" if use_trt else "PyTorch CUDA FP16")
 
 t0 = time.time()
 frames_ok = 0
@@ -333,16 +306,7 @@ try:
             rgb = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2RGB)
             t = (torch.from_numpy(rgb).cuda(non_blocking=True)
                  .permute(2, 0, 1).unsqueeze(0).to(torch.float16).div_(255.0))
-            try:
-                pred = infer_tiled(t, active_infer, tile=1024, pad=32)
-            except Exception as e:
-                if use_trt and not trt_failed:
-                    print("TRT falló:", e, "→ cambiando a PyTorch FP16")
-                    trt_failed = True
-                    active_infer = infer_fp16_pt
-                    pred = infer_tiled(t, active_infer, tile=1024, pad=32)
-                else:
-                    raise
+            pred = infer_tiled(t, tile=1024, pad=32)
             pred = (pred.clamp_(0.0, 1.0).mul_(255.0).squeeze(0)
                     .permute(1, 2, 0).to(torch.uint8).cpu().numpy())
             out_bgr = cv2.cvtColor(pred, cv2.COLOR_RGB2BGR)
@@ -352,17 +316,18 @@ try:
     proc.stdin.close()
     proc.wait()
 except Exception as e:
-    print("Error durante render:", e)
+    print("Error durante render TensorRT:", e)
     try:
         proc.stdin.close()
     except Exception:
         pass
     proc.wait()
+    raise
 
 pbar.close()
 cap.release()
 dt = max(time.time() - t0, 0.01)
-print(f"Listo en {dt:.1f}s ({frames_ok / dt:.2f} FPS) -> {out_mp4}")`,
+print(f"Listo en TensorRT en {dt:.1f}s ({frames_ok / dt:.2f} FPS) -> {out_mp4}")`,
 
       "btn-4": `import glob
 import os
@@ -410,5 +375,4 @@ files.download(video_salida)`
   </script>
 
 </body>
-  </html>
-  
+</html>
